@@ -5,9 +5,13 @@ name: JPX 欠損日チェック & 自動補完
 
 on:
   schedule:
-    # 毎日 02:00 UTC (11:00 JST) — 平日の朝、前日の cron 失敗を回復するタイミング
-    - cron: "0 2 * * *"
+    # 毎日 02:23 UTC (11:23 JST)
+    - cron: "23 2 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: jpx-sheet-writer
+  cancel-in-progress: false
 
 jobs:
   backfill:

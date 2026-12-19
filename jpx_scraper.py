@@ -73,11 +73,47 @@ def download_pdf(target_date: date) -> bytes:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     resp = requests.get(url, headers=headers, timeout=30)
     if resp.status_code == 404:
-        print(f"[SKIP] PDFが存在しません（祝日・休場日の可能性）: {url}")
+        print(f"[SKIP] 速報PDFが存在しません: {url}")
         sys.exit(0)
     if resp.status_code != 200:
         raise RuntimeError(f"PDFダウンロード失敗: HTTP {resp.status_code} / {url}")
     return resp.content
+
+
+def historical_trading_values(target_date: date) -> dict | None:
+    """Read the archived daily estimate (domestic stocks, regular trades)."""
+    date_str = target_date.strftime("%Y%m%d")
+    url = f"https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/{date_str[:6]}/est-set_{date_str}.pdf"
+    resp = requests.get(url, timeout=30)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+        first = pdf.pages[0].extract_text()
+        expected = f"{target_date.year}年{target_date.month}月{target_date.day}日"
+        if expected not in first:
+            raise ValueError(f"Unexpected JPX report date: {target_date}")
+        page = next(p for p in pdf.pages if "Stocks Trading Value（Estimated)" in p.extract_text())
+        tables = page.extract_tables()
+    values = {}
+    market = None
+    for row in tables[0]:
+        if len(row) < 9:
+            continue
+        label = (row[2] or "").replace("\n", "")
+        for name, key in [("プライム市場", "prime"), ("スタンダード市場", "standard"), ("グロース市場", "growth")]:
+            if name in label:
+                market = key
+                break
+        if market and (row[3] or "").strip() == "計\nTotal":
+            raw = (row[4] or "").replace(",", "").strip()
+            if not raw.isdigit():
+                raise ValueError(f"Invalid JPX market total: {market}")
+            values[market] = int(raw) // 1_000_000
+            market = None
+            if len(values) == 3:
+                return values
+    raise ValueError("Missing domestic market totals in JPX daily report")
 
 
 def extract_trading_values(pdf_bytes: bytes) -> dict:
@@ -175,8 +211,15 @@ def main(target_date: date = None):
 
     print(f"[INFO] {target_date} の後場データを取得中...")
     try:
-        pdf_bytes = download_pdf(target_date)
-        values = extract_trading_values(pdf_bytes)
+        try:
+            pdf_bytes = download_pdf(target_date)
+        except SystemExit:
+            values = historical_trading_values(target_date)
+            if values is None:
+                print(f"[SKIP] {target_date}: 速報・日報ともに未公開")
+                return
+        else:
+            values = extract_trading_values(pdf_bytes)
         ws = get_sheet()
         write_to_sheet(ws, target_date, values)
     except Exception as e:

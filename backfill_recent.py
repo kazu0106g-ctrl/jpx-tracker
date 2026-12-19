@@ -12,6 +12,7 @@ from jpx_scraper import (
     get_sheet,
     download_pdf,
     extract_trading_values,
+    historical_trading_values,
     write_to_sheet,
     year_start_col,
 )
@@ -58,10 +59,13 @@ def main():
         try:
             pdf = safe_download(d)
             if pdf is None:
-                print(f"[SKIP] {d}: PDF が存在しない (祝日/休場日)")
-                skip += 1
-                continue
-            values = extract_trading_values(pdf)
+                values = historical_trading_values(d)
+                if values is None:
+                    print(f"[SKIP] {d}: 速報・日報ともに未公開 (休場日または未掲載)")
+                    skip += 1
+                    continue
+            else:
+                values = extract_trading_values(pdf)
             write_to_sheet(ws, d, values)
             ok += 1
         except Exception as e:

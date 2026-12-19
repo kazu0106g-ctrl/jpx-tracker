@@ -11,6 +11,10 @@ on:
         required: false
         default: ''
 
+concurrency:
+  group: jpx-sheet-writer
+  cancel-in-progress: false
+
 jobs:
   record:
     runs-on: ubuntu-latest
